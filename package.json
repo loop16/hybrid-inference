@@ -1,0 +1,33 @@
+{
+  "name": "hybrid-inference-harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "hybrid": "dist/src/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "hybrid": "tsx src/cli.ts",
+    "setup": "tsx src/cli.ts setup",
+    "start": "tsx src/cli.ts chat",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "0.81.0",
+    "@earendil-works/pi-coding-agent": "0.81.0",
+    "@opencode-ai/plugin": "1.18.4",
+    "@opencode-ai/sdk": "1.18.4",
+    "typebox": "1.0.64",
+    "ws": "8.21.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.0.15",
+    "@types/ws": "8.18.1",
+    "tsx": "4.20.6",
+    "typescript": "5.8.3",
+    "vitest": "3.2.4"
+  },
+  "packageManager": "pnpm@10.14.0"
+}

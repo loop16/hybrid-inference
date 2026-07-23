@@ -1,0 +1,46 @@
+#!/bin/sh
+set -eu
+
+launcher_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+node_path=""
+if command -v node >/dev/null 2>&1; then
+  candidate=$(command -v node)
+  if "$candidate" -e "" >/dev/null 2>&1; then
+    node_path=$candidate
+  fi
+fi
+
+if [ -z "$node_path" ] && [ -n "${CONDA_PREFIX:-}" ] && [ -x "$CONDA_PREFIX/bin/node" ]; then
+  if "$CONDA_PREFIX/bin/node" -e "" >/dev/null 2>&1; then
+    node_path="$CONDA_PREFIX/bin/node"
+  fi
+fi
+
+if [ -z "$node_path" ]; then
+  for candidate in \
+    /Users/orlandocantoni/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node \
+    /opt/homebrew/bin/node \
+    /usr/local/bin/node
+  do
+    if [ -x "$candidate" ] && "$candidate" -e "" >/dev/null 2>&1; then
+      node_path=$candidate
+      break
+    fi
+  done
+fi
+
+if [ -z "$node_path" ]; then
+  echo "Hybrid could not find a working Node.js runtime (version 20 or newer)." >&2
+  echo "Install or repair Node.js, then rerun this command." >&2
+  exit 1
+fi
+
+entrypoint="$launcher_dir/dist/src/cli.js"
+if [ ! -f "$entrypoint" ]; then
+  echo "Hybrid is not built: $entrypoint is missing." >&2
+  echo "Build it from $launcher_dir after installing Node.js and pnpm." >&2
+  exit 1
+fi
+
+exec "$node_path" "$entrypoint" "$@"
