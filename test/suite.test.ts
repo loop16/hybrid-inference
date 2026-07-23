@@ -49,6 +49,23 @@ describe("benchmark suite", () => {
     expect(countDistinctCitations("See `Makefile:12` and `scripts/deploy:44` plus src/auth.ts:9.")).toBe(3);
   });
 
+  it("computes the paired pass-rate difference with a confidence interval", async () => {
+    const { pairedPassDifference } = await import("../src/suite.js");
+    const pairs = [
+      ...Array.from({ length: 10 }, () => ({ direct: true, hybrid: true })),
+      ...Array.from({ length: 3 }, () => ({ direct: true, hybrid: false })),
+      ...Array.from({ length: 2 }, () => ({ direct: false, hybrid: true })),
+    ];
+    const result = pairedPassDifference(pairs);
+    expect(result.samples).toBe(15);
+    expect(result.hybridOnlyPasses).toBe(2);
+    expect(result.directOnlyPasses).toBe(3);
+    expect(result.difference).toBeCloseTo(-1 / 15, 5);
+    expect(result.low).toBeLessThan(result.difference);
+    expect(result.high).toBeGreaterThan(0);
+    expect(pairedPassDifference([]).samples).toBe(0);
+  });
+
   it("accepts basename line citations under a fully-qualified file heading", () => {
     const score = scoreAnswer([
       "## `src/auth.ts`",

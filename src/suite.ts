@@ -263,6 +263,39 @@ export function scoreAnswer(answer: string, benchmarkCase: SuiteCase): AnswerSco
   };
 }
 
+export interface PairedDifference {
+  samples: number;
+  hybridOnlyPasses: number;
+  directOnlyPasses: number;
+  difference: number;
+  low: number;
+  high: number;
+}
+
+/**
+ * Paired pass-rate difference (hybrid minus direct) with a 95% confidence
+ * interval, using the standard paired-proportions normal approximation on
+ * discordant pairs. With few samples the interval is wide — that is the
+ * point: a two-pass gap at n=15 should not be reported as a settled result.
+ */
+export function pairedPassDifference(pairs: ReadonlyArray<{ direct: boolean; hybrid: boolean }>): PairedDifference {
+  const samples = pairs.length;
+  const hybridOnlyPasses = pairs.filter((pair) => pair.hybrid && !pair.direct).length;
+  const directOnlyPasses = pairs.filter((pair) => pair.direct && !pair.hybrid).length;
+  if (samples === 0) return { samples, hybridOnlyPasses, directOnlyPasses, difference: 0, low: 0, high: 0 };
+  const difference = (hybridOnlyPasses - directOnlyPasses) / samples;
+  const spread = hybridOnlyPasses + directOnlyPasses - ((hybridOnlyPasses - directOnlyPasses) ** 2) / samples;
+  const standardError = Math.sqrt(Math.max(0, spread)) / samples;
+  return {
+    samples,
+    hybridOnlyPasses,
+    directOnlyPasses,
+    difference,
+    low: difference - 1.96 * standardError,
+    high: difference + 1.96 * standardError,
+  };
+}
+
 function emptyUsage(): UsageSummary {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 }
@@ -413,6 +446,12 @@ export function formatSuiteSummary(report: SuiteReport): string {
     "",
     `Benchmark suite: ${report.suiteName}`,
     `Quality passes: direct ${report.totals.directPasses}/${report.totals.samples}, hybrid ${report.totals.hybridPasses}/${report.totals.samples}, paired ${report.totals.pairedPasses}/${report.totals.samples}`,
+    (() => {
+      const paired = pairedPassDifference(report.cases.flatMap((entry) => entry.scores.map((score) => ({ direct: score.direct.passed, hybrid: score.hybrid.passed }))));
+      return `Paired pass-rate difference (hybrid - direct): ${(paired.difference * 100).toFixed(1)}% ` +
+        `(95% CI ${(paired.low * 100).toFixed(1)}% to ${(paired.high * 100).toFixed(1)}%; ` +
+        `hybrid-only passes ${paired.hybridOnlyPasses}, direct-only ${paired.directOnlyPasses})`;
+    })(),
   ];
   for (const result of report.cases) {
     for (const score of result.scores) {

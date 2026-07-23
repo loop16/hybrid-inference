@@ -16,6 +16,7 @@ import { createRepositoryTools } from "./repository-tools.js";
 import { createHybridHarness } from "./harness.js";
 import { lastAssistantText, usageSummary, type UsageSummary } from "./messages.js";
 import { assessCoverage, mergeEvidenceClaims } from "./evidence.js";
+import { ANSWER_QUALITY_CORE } from "./prompts.js";
 import type { TaskKind } from "./controller.js";
 
 export type BenchmarkAblation = "no-followup" | "single-worker" | "cold-start";
@@ -201,11 +202,9 @@ async function createDirectSession(config: HarnessConfig): Promise<{ session: Ag
     noThemes: true,
     noContextFiles: true,
     systemPrompt: [
-      "You are the frontier model in the direct-tool baseline of an A/B benchmark.",
-      "Answer the user's repository question accurately using the guarded repository tools for all filesystem evidence.",
-      `Use at most ${commandLimit} repository operations. Combine related terms and batch file reads; stop as soon as the required evidence is covered.`,
-      "Cite relevant project-relative paths and line numbers. Do not mention the benchmark unless asked.",
-      `You have a maximum of ${commandLimit} repository operations and ${commandOutputBytes} bytes of output per operation.`,
+      "You are the frontier model in the direct-tool baseline of an A/B benchmark. Do not mention the benchmark unless asked.",
+      ...ANSWER_QUALITY_CORE,
+      `Use at most ${commandLimit} repository operations with ${commandOutputBytes} bytes of output per operation. Combine related terms and batch file reads; stop as soon as the required evidence is covered.`,
     ].join("\n"),
   });
   await resourceLoader.reload();

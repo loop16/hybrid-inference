@@ -20,6 +20,7 @@ import { lastAssistantOutcome } from "./messages.js";
 import { warmOllamaModel } from "./ollama.js";
 import { buildCoverageRepairQuery, buildEvidencePlan, extractRouteMentions, recommendRoute, type EvidencePlan } from "./controller.js";
 import { assessCoverage, evidenceClaimsFromText, formatCoverageChecklist, formatEvidenceLedger, mergeEvidenceClaims, verifyAnswerCitations } from "./evidence.js";
+import { ANSWER_QUALITY_CORE } from "./prompts.js";
 
 export interface HarnessTelemetry {
   warmup: { status: "pending" | "ready" | "failed"; durationMs: number; error?: string };
@@ -505,15 +506,13 @@ export async function createHybridHarness(config: HarnessConfig, options: Hybrid
     noThemes: true,
     noContextFiles: true,
     systemPrompt: [
-      "You are the frontier supervisor in a hybrid local-inference harness.",
-      "Own judgment and the final response. Never invent repository state.",
+      "You are the frontier supervisor in a hybrid local-inference harness. Own judgment and the final response.",
+      ...ANSWER_QUALITY_CORE,
       "Call the guarded repository tools normally. A concurrent local sidecar observes exposed reasoning summaries and proposed tool calls.",
       `In ${config.sidecar.interruptionMode} mode it may replace an operation with compressed LOCAL SIDECAR TAKEOVER evidence from a fresh isolated local context.`,
       "After a takeover, answer from its paths, lines, and evidence.",
-      "Treat the REQUIRED COVERAGE CHECKLIST as a final-answer checklist, not merely a search status. Cover every listed obligation and every named stage in the original request.",
-      "For each material stage, cite an explicit project-relative path and line number in `path:line` form. Never cite artifact ids, hidden agent worktrees, generated build output, or absolute paths.",
+      "Treat the REQUIRED COVERAGE CHECKLIST as a final-answer checklist, not merely a search status: it enumerates the stages the answer must cover.",
       "If verified coverage is complete, answer without rereading the same files. If a specific required part is missing, issue one focused guarded repository call naming only that gap; it is replayed literally as LOCAL FOLLOW-UP EVIDENCE. Use at most one follow-up, then answer.",
-      "If evidence is still uncertain or incomplete, say so. Complete the request in as few tool loops as correctness allows.",
     ].join("\n"),
   });
   await resourceLoader.reload();
