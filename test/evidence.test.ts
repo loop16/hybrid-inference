@@ -110,3 +110,48 @@ describe("verified evidence ledger", () => {
     expect(result.verified).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe("answer-level coverage", () => {
+  const obligations = [
+    { id: "producer", label: "state producer", searchTerms: ["auth"] },
+    { id: "consumer", label: "enforcement", searchTerms: ["middleware"] },
+    { id: "storage", label: "persistence", searchTerms: ["store"] },
+  ];
+  const claims = [
+    { id: "src/auth.ts:9", path: "src/auth.ts", line: 9, text: "callbacks", verified: true, source: "search" as const, obligationIds: ["producer"] },
+    { id: "middleware.ts:45", path: "middleware.ts", line: 45, text: "gate", verified: true, source: "search" as const, obligationIds: ["consumer"] },
+  ];
+
+  it("separates obligations the answer dropped from ones evidence never supported", async () => {
+    const { assessAnswerCoverage } = await import("../src/evidence.js");
+    const coverage = assessAnswerCoverage("The callback is at `src/auth.ts:9`.", obligations, claims);
+    expect(coverage.reflected).toEqual(["producer"]);
+    expect(coverage.unaddressed).toEqual(["consumer"]);
+    expect(coverage.unsupported).toEqual(["storage"]);
+    expect(coverage.ratio).toBeCloseTo(0.5, 5);
+  });
+
+  it("accepts a shortened basename citation as covering its obligation", async () => {
+    const { assessAnswerCoverage } = await import("../src/evidence.js");
+    const coverage = assessAnswerCoverage(
+      "See `auth.ts:9` and the gate in `middleware.ts:45`.",
+      obligations,
+      claims,
+    );
+    expect(coverage.unaddressed).toEqual([]);
+  });
+
+  it("ignores unverified claims when deciding what the answer owes", async () => {
+    const { assessAnswerCoverage } = await import("../src/evidence.js");
+    const unverified = claims.map((claim) => ({ ...claim, verified: false }));
+    const coverage = assessAnswerCoverage("No citations here.", obligations, unverified);
+    expect(coverage.unaddressed).toEqual([]);
+    expect(coverage.unsupported).toEqual(["producer", "consumer", "storage"]);
+  });
+
+  it("returns ranked evidence pointers for a repair prompt", async () => {
+    const { evidencePointersFor } = await import("../src/evidence.js");
+    expect(evidencePointersFor("consumer", obligations, claims)).toEqual(["middleware.ts:45"]);
+    expect(evidencePointersFor("storage", obligations, claims)).toEqual([]);
+  });
+});

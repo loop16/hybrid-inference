@@ -19,7 +19,7 @@ import { SidecarService, type SidecarDecision } from "./sidecar.js";
 import { lastAssistantOutcome } from "./messages.js";
 import { warmOllamaModel } from "./ollama.js";
 import { buildCoverageRepairQuery, buildEvidencePlan, extractRouteMentions, recommendRoute, type EvidencePlan } from "./controller.js";
-import { assessCoverage, evidenceClaimsFromText, formatCoverageChecklist, formatEvidenceLedger, mergeEvidenceClaims, verifyAnswerCitations } from "./evidence.js";
+import { assessAnswerCoverage, assessCoverage, evidenceClaimsFromText, evidencePointersFor, formatCoverageChecklist, formatEvidenceLedger, mergeEvidenceClaims, verifyAnswerCitations, type EvidenceClaim } from "./evidence.js";
 import { ANSWER_QUALITY_CORE } from "./prompts.js";
 
 export interface HarnessTelemetry {
@@ -29,6 +29,8 @@ export interface HarnessTelemetry {
   literalFollowUps: number;
   seededEntryPoints: number;
   citationRepairs: number;
+  coverageRepairs: number;
+  answerCoverage: { reflected: string[]; unaddressed: string[]; unsupported: string[]; ratio: number } | undefined;
   localBlockingMs: number;
   followUpOperations: Array<{
     kind: "coverage-repair" | "frontier-follow-up";
@@ -92,6 +94,8 @@ export async function createHybridHarness(config: HarnessConfig, options: Hybrid
     literalFollowUps: 0,
     seededEntryPoints: 0,
     citationRepairs: 0,
+    coverageRepairs: 0,
+    answerCoverage: undefined,
     localBlockingMs: 0,
     followUpOperations: [],
   };
@@ -141,6 +145,9 @@ export async function createHybridHarness(config: HarnessConfig, options: Hybrid
   let planningPreempted = false;
   let planningAbort = new AbortController();
   let planningTask: Promise<{ decision: SidecarDecision; result?: WorkerResponse } | undefined> | undefined;
+  // Every verified claim produced for the current turn, used to check the
+  // final answer against the turn's obligations.
+  let turnClaims: EvidenceClaim[] = [];
 
   const formatWorkerResult = (result: WorkerResponse, prefix: string) => [
     prefix,
@@ -353,6 +360,7 @@ export async function createHybridHarness(config: HarnessConfig, options: Hybrid
     }
     takeoverCompleted = true;
     telemetry.localBlockingMs += Math.round(performance.now() - blockingStarted);
+    turnClaims = mergeEvidenceClaims(turnClaims, result.evidenceLedger);
     return result;
   };
 
@@ -407,6 +415,7 @@ export async function createHybridHarness(config: HarnessConfig, options: Hybrid
     };
     localRuns.push(response);
     telemetry.localBlockingMs += response.durationMs;
+    turnClaims = mergeEvidenceClaims(turnClaims, response.evidenceLedger);
     return response;
   };
 
@@ -596,6 +605,8 @@ export async function createHybridHarness(config: HarnessConfig, options: Hybrid
     followUpsRemaining = options.disableFollowUps ? 0 : config.worker.maxFollowUpDelegations;
     userRequest = nextUserRequest;
     telemetry.controllerPlan = buildEvidencePlan(nextUserRequest);
+    telemetry.answerCoverage = undefined;
+    turnClaims = [];
     seedEvidenceTask = undefined;
     reasoningSummary = "";
     takeoverCompleted = false;
@@ -605,17 +616,44 @@ export async function createHybridHarness(config: HarnessConfig, options: Hybrid
   // A fabricated or mistyped line number is deterministically detectable, so
   // one bounded correction round runs before the answer is final. The frontier
   // must fix only the named citations from evidence it already holds.
-  const repairAnswerCitations = async (): Promise<void> => {
+  /**
+   * One bounded correction round covering both deterministic answer defects:
+   * citations that do not resolve, and obligations the local evidence verified
+   * that the answer never used. Obligations without verified evidence are
+   * deliberately excluded — demanding those would invite invention.
+   */
+  const repairAnswer = async (): Promise<void> => {
     const answer = lastAssistantOutcome(session.messages);
     if (answer === undefined || answer.stopReason !== "stop" || answer.text.trim().length === 0) return;
-    const check = await verifyAnswerCitations(config.cwd, answer.text);
-    if (check.invalid.length === 0) return;
-    telemetry.citationRepairs += 1;
-    await session.prompt([
-      "CITATION VERIFICATION: these citations in your answer do not resolve to a real file and line:",
-      check.invalid.slice(0, 8).map((citation) => `- ${citation}`).join("\n"),
-      "Reissue the full answer with only those citations corrected or removed, using the verified evidence you already received. Change nothing else and do not call repository tools.",
-    ].join("\n"), { expandPromptTemplates: false, source: "rpc" });
+    const obligations = telemetry.controllerPlan.obligations;
+    const [check, coverage] = [
+      await verifyAnswerCitations(config.cwd, answer.text),
+      assessAnswerCoverage(answer.text, obligations, turnClaims),
+    ];
+    telemetry.answerCoverage = coverage;
+    if (check.invalid.length === 0 && coverage.unaddressed.length === 0) return;
+    if (check.invalid.length > 0) telemetry.citationRepairs += 1;
+    if (coverage.unaddressed.length > 0) telemetry.coverageRepairs += 1;
+    const sections = [
+      ...(check.invalid.length > 0
+        ? [
+            "CITATION VERIFICATION: these citations in your answer do not resolve to a real file and line:",
+            check.invalid.slice(0, 8).map((citation) => `- ${citation}`).join("\n"),
+          ]
+        : []),
+      ...(coverage.unaddressed.length > 0
+        ? [
+            "COVERAGE VERIFICATION: verified local evidence exists for these required stages, but your answer cites none of it:",
+            coverage.unaddressed.slice(0, 6).map((id) => {
+              const label = obligations.find((entry) => entry.id === id)?.label ?? id;
+              const pointers = evidencePointersFor(id, obligations, turnClaims);
+              return `- ${label}: ${pointers.join(", ")}`;
+            }).join("\n"),
+          ]
+        : []),
+      "Reissue the full answer: correct or remove the unresolvable citations, and cover each listed stage using the verified evidence you already received. Change nothing else and do not call repository tools.",
+    ];
+    await session.prompt(sections.join("\n"), { expandPromptTemplates: false, source: "rpc" });
   };
 
   const prompt = async (nextUserRequest: string): Promise<void> => {
@@ -636,21 +674,21 @@ export async function createHybridHarness(config: HarnessConfig, options: Hybrid
       planningAbort.abort();
       await planningTask;
       if (promptError !== undefined) throw promptError;
-      await repairAnswerCitations();
+      await repairAnswer();
       return;
     }
 
     const outcome = await planningTask;
     if (outcome?.result === undefined) {
       if (promptError !== undefined) throw promptError;
-      await repairAnswerCitations();
+      await repairAnswer();
       return;
     }
     // If the abort lost the race and the frontier already finished a complete
     // answer, keep it instead of re-prompting an answered turn.
     const finished = lastAssistantOutcome(session.messages);
     if (promptError === undefined && finished?.stopReason === "stop" && finished.text.trim().length > 0) {
-      await repairAnswerCitations();
+      await repairAnswer();
       return;
     }
     await session.prompt([
@@ -660,7 +698,7 @@ export async function createHybridHarness(config: HarnessConfig, options: Hybrid
       "",
       formatWorkerResult(outcome.result, "LOCAL SIDECAR EVIDENCE"),
     ].filter(Boolean).join("\n"), { expandPromptTemplates: false, source: "rpc" });
-    await repairAnswerCitations();
+    await repairAnswer();
   };
 
   return {

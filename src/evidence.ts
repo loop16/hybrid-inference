@@ -250,6 +250,81 @@ export function formatCoverageChecklist(
 
 const ANSWER_CITATION = /(?:^|[`\s(])((?:[\w@./()[\]-]+\.[a-z0-9]+)|(?:[\w@()[\]-]+(?:\/[\w@.()[\]-]+)+)|(?:makefile|dockerfile|rakefile|gemfile|procfile|justfile|caddyfile|vagrantfile)):(\d+)/gim;
 
+/** Rewrite `[label](path#L12)` links to `path:12` so a short label such as
+ * `route.ts:78` is scanned with its fully qualified link target. */
+function canonicalizeAnswerLinks(answer: string): string {
+  return answer.replace(
+    /\[[^\]]*?`?[^`\]]+:(\d+)(?:-\d+)?`?\]\(([^)#]+)#L\d+(?:-L\d+)?\)/gi,
+    (_full, line: string, target: string) => `${target}:${line}`,
+  );
+}
+
+export interface AnswerCoverage {
+  /** Obligations the evidence verified and the answer cites. */
+  reflected: string[];
+  /** Obligations the evidence verified but the answer never cites — the
+   * frontier had the material and dropped it. These are repairable. */
+  unaddressed: string[];
+  /** Obligations no verified evidence supports. Asking the frontier to cite
+   * these would invite invention, so they are reported but never repaired. */
+  unsupported: string[];
+  ratio: number;
+}
+
+function samePathFamily(citedPath: string, claimPath: string): boolean {
+  const cited = citedPath.toLowerCase().replace(/^[([]+/, "");
+  const claim = claimPath.toLowerCase();
+  if (cited === claim || claim.endsWith(`/${cited}`) || cited.endsWith(`/${claim}`)) return true;
+  // Answers routinely shorten repeat citations to a bare file name under a
+  // fully qualified heading; treat that as the same file. A false match only
+  // means the answer is not nagged about an obligation, which is the safe
+  // direction for a repair prompt.
+  return path.basename(cited) === path.basename(claim);
+}
+
+/**
+ * Coverage measured over the ANSWER rather than the evidence ledger. Ledger
+ * coverage only proves a worker found the material; this proves the final
+ * answer actually used it.
+ */
+export function assessAnswerCoverage(
+  answer: string,
+  obligations: readonly EvidenceObligation[],
+  claims: readonly EvidenceClaim[],
+): AnswerCoverage {
+  const citedPaths = [...new Set(
+    [...canonicalizeAnswerLinks(answer).matchAll(ANSWER_CITATION)].map((match) => normalizeEvidencePath(match[1]!)),
+  )];
+  const verified = claims.filter((claim) => claim.verified);
+  const reflected: string[] = [];
+  const unaddressed: string[] = [];
+  const unsupported: string[] = [];
+  for (const obligation of obligations) {
+    const supporting = verified.filter((claim) => claim.obligationIds.includes(obligation.id));
+    if (supporting.length === 0) {
+      unsupported.push(obligation.id);
+      continue;
+    }
+    const cited = supporting.some((claim) => citedPaths.some((citedPath) => samePathFamily(citedPath, claim.path)));
+    (cited ? reflected : unaddressed).push(obligation.id);
+  }
+  const repairable = reflected.length + unaddressed.length;
+  return { reflected, unaddressed, unsupported, ratio: repairable === 0 ? 1 : reflected.length / repairable };
+}
+
+/** Best verified `path:line` pointers for an obligation, for a repair prompt. */
+export function evidencePointersFor(
+  obligationId: string,
+  obligations: readonly EvidenceObligation[],
+  claims: readonly EvidenceClaim[],
+  limit = 3,
+): string[] {
+  const obligation = obligations.find((entry) => entry.id === obligationId);
+  const supporting = claims.filter((claim) => claim.verified && claim.obligationIds.includes(obligationId));
+  const ranked = obligation === undefined ? supporting : rankedClaims(supporting, [obligation]);
+  return [...new Set(ranked.map((claim) => `${claim.path}:${claim.line}`))].slice(0, limit);
+}
+
 export async function verifyAnswerCitations(cwd: string, answer: string): Promise<CitationVerification> {
   // Canonicalize Markdown line links before scanning their labels. A short
   // label such as `route.ts:78` is unambiguous when its link target contains

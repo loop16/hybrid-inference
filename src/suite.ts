@@ -316,6 +316,8 @@ export interface SuiteOptions {
   judge?: boolean;
   /** Run each pair's direct and hybrid legs concurrently; durations become approximate. */
   parallel?: boolean;
+  /** Reuse stored direct-baseline results whose inputs are unchanged. */
+  cacheDirect?: boolean;
   ablations?: BenchmarkAblation[];
 }
 
@@ -368,6 +370,7 @@ export async function runBenchmarkSuite(
     };
     const result = await runBenchmark(caseConfig, benchmarkCase.prompt, runsPerCase, {
       parallel: options.parallel === true,
+      cacheDirect: options.cacheDirect === true,
       ...(options.ablations === undefined ? {} : { ablations: options.ablations }),
     });
     const scores: ScoredSample[] = [];

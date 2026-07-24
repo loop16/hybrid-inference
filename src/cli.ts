@@ -23,7 +23,7 @@ function printUsage(): void {
     "  hybrid codex [args...]    open Codex TUI with the Hybrid controller",
     "  hybrid opencode [args...] open OpenCode TUI with the Hybrid plugin",
     "  hybrid benchmark [--runs N] [--ablation NAME] <prompt>",
-    "  hybrid suite [--runs N] [--file PATH] [--case ID] [--judge] [--parallel] [--ablation NAME]",
+    "  hybrid suite [--runs N] [--file PATH] [--case ID] [--judge] [--parallel] [--cache-direct] [--ablation NAME]",
     "  hybrid pull <ollama-model> [--select]",
     "  hybrid <prompt>           shorthand for a one-shot request",
     "",
@@ -40,10 +40,11 @@ function parseAblation(value: string): BenchmarkAblation[] {
   return parsed as BenchmarkAblation[];
 }
 
-function parseSuiteArgs(args: string[], cwd: string): { suitePath: string; runs: number; caseIds: string[]; judge: boolean; parallel: boolean; ablations: BenchmarkAblation[] } {
+function parseSuiteArgs(args: string[], cwd: string): { suitePath: string; runs: number; caseIds: string[]; judge: boolean; parallel: boolean; cacheDirect: boolean; ablations: BenchmarkAblation[] } {
   let runs = 1;
   let judge = false;
   let parallel = false;
+  let cacheDirect = false;
   let suitePath = path.join(cwd, ".hybrid", "benchmark-suite.json");
   const caseIds: string[] = [];
   const ablations: BenchmarkAblation[] = [];
@@ -67,6 +68,8 @@ function parseSuiteArgs(args: string[], cwd: string): { suitePath: string; runs:
       judge = true;
     } else if (value === "--parallel") {
       parallel = true;
+    } else if (value === "--cache-direct") {
+      cacheDirect = true;
     } else if (value === "--ablation") {
       if (next === undefined) throw new Error("--ablation requires a value.");
       ablations.push(...parseAblation(next));
@@ -75,7 +78,7 @@ function parseSuiteArgs(args: string[], cwd: string): { suitePath: string; runs:
       throw new Error(`Unknown suite argument: ${value}.`);
     }
   }
-  return { suitePath, runs, caseIds, judge, parallel, ablations: [...new Set(ablations)] };
+  return { suitePath, runs, caseIds, judge, parallel, cacheDirect, ablations: [...new Set(ablations)] };
 }
 
 function parseBenchmarkArgs(args: string[]): { prompt: string; runs: number; ablations: BenchmarkAblation[] } {

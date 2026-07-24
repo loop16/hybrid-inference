@@ -17,12 +17,15 @@ import { createHybridHarness } from "./harness.js";
 import { lastAssistantText, usageSummary, type UsageSummary } from "./messages.js";
 import { assessCoverage, mergeEvidenceClaims } from "./evidence.js";
 import { ANSWER_QUALITY_CORE } from "./prompts.js";
+import { directCacheKey, readDirectCache, writeDirectCache } from "./direct-cache.js";
 import type { TaskKind } from "./controller.js";
 
 export type BenchmarkAblation = "no-followup" | "single-worker" | "cold-start";
 
 interface ModeResult {
   status: "completed" | "failed";
+  /** True when this control run was reused from the direct-baseline cache. */
+  fromCache?: boolean;
   error: string | null;
   durationMs: number;
   frontierUsage: UsageSummary;
@@ -59,6 +62,9 @@ interface ModeResult {
     localWorkerComputeMs: number;
     localBlockingMs: number;
     literalFollowUpMs: number;
+    citationRepairs: number;
+    coverageRepairs: number;
+    answerCoverage: { reflected: string[]; unaddressed: string[]; unsupported: string[]; ratio: number } | undefined;
     followUpOperations: Array<{
       kind: "coverage-repair" | "frontier-follow-up";
       name: string;
@@ -223,6 +229,21 @@ async function createDirectSession(config: HarnessConfig): Promise<{ session: Ag
   return { session, commands: repositoryTools.operations };
 }
 
+async function runDirectCached(config: HarnessConfig, prompt: string, useCache: boolean): Promise<ModeResult> {
+  if (!useCache) return await runDirect(config, prompt);
+  const key = await directCacheKey(config, prompt);
+  const stored = await readDirectCache<ModeResult>(config, key);
+  // Only successful, usable controls are stored: a failed control is usually a
+  // transient provider problem, and caching it would poison every later run.
+  if (stored !== undefined) {
+    process.stderr.write("  (direct baseline reused from cache)\n");
+    return { ...stored, fromCache: true };
+  }
+  const fresh = await runDirect(config, prompt);
+  if (fresh.status === "completed" && answerLooksUsable(fresh.answer)) await writeDirectCache(config, key, fresh);
+  return fresh;
+}
+
 async function runDirect(config: HarnessConfig, prompt: string): Promise<ModeResult> {
   const direct = await createDirectSession(config);
   try {
@@ -251,6 +272,9 @@ async function runDirect(config: HarnessConfig, prompt: string): Promise<ModeRes
         localWorkerComputeMs: 0,
         localBlockingMs: 0,
         literalFollowUpMs: 0,
+        citationRepairs: 0,
+        coverageRepairs: 0,
+        answerCoverage: undefined,
         followUpOperations: [],
         planningSuperseded: 0,
       },
@@ -323,6 +347,9 @@ async function runHybrid(config: HarnessConfig, prompt: string, ablations: reado
         localWorkerComputeMs: hybrid.localRuns.filter((run) => run.kind === "worker").reduce((total, run) => total + run.durationMs, 0),
         localBlockingMs: hybrid.telemetry.localBlockingMs,
         literalFollowUpMs: hybrid.localRuns.filter((run) => run.kind === "literal-follow-up").reduce((total, run) => total + run.durationMs, 0),
+        citationRepairs: hybrid.telemetry.citationRepairs,
+        coverageRepairs: hybrid.telemetry.coverageRepairs,
+        answerCoverage: hybrid.telemetry.answerCoverage,
         followUpOperations: [...hybrid.telemetry.followUpOperations],
         planningSuperseded: hybrid.telemetry.planningSuperseded,
       },
@@ -341,6 +368,12 @@ export interface BenchmarkOptions {
   parallel?: boolean;
   /** Disable one controller feature for an ablation comparison. */
   ablations?: BenchmarkAblation[];
+  /**
+   * Reuse a stored direct-baseline result when the prompt, frontier settings,
+   * and repository state are unchanged. The control does not depend on
+   * hybrid-side code, so this halves the cost of iterating on the harness.
+   */
+  cacheDirect?: boolean;
 }
 
 export async function runBenchmark(
@@ -367,12 +400,15 @@ export async function runBenchmark(
         ...config,
         worker: { ...config.worker, timeoutSeconds: Math.ceil(config.worker.timeoutSeconds * 1.5) },
       };
-      [direct, hybrid] = await Promise.all([runDirect(config, prompt), runHybrid(contendedConfig, prompt, options.ablations)]);
+      [direct, hybrid] = await Promise.all([
+        runDirectCached(config, prompt, options.cacheDirect === true),
+        runHybrid(contendedConfig, prompt, options.ablations),
+      ]);
     } else {
       order = index % 2 === 0 ? ["direct", "hybrid"] : ["hybrid", "direct"];
       for (const mode of order) {
         process.stderr.write(`Benchmark run ${index + 1}/${runs}: ${mode}\n`);
-        if (mode === "direct") direct = await runDirect(config, prompt);
+        if (mode === "direct") direct = await runDirectCached(config, prompt, options.cacheDirect === true);
         else hybrid = await runHybrid(config, prompt, options.ablations);
       }
     }
