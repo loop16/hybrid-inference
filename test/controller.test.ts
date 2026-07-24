@@ -70,3 +70,27 @@ describe("evidence controller", () => {
     expect(query).not.toContain("timeout");
   });
 });
+
+describe("concept seeding", () => {
+  it("extracts named symbols and acronyms from a concept-shaped request", async () => {
+    const { extractConceptMentions } = await import("../src/controller.js");
+    const concepts = extractConceptMentions(
+      "Trace how a user becomes authorized for paid access. Start with the NextAuth callbacks, follow paid state into the JWT/session, then explain how middleware enforces it.",
+    );
+    expect(concepts).toContain("NextAuth");
+    expect(concepts).toContain("JWT");
+    expect(concepts).not.toContain("Trace");
+  });
+
+  it("prefers backtick-quoted identifiers and drops prose verbs", async () => {
+    const { extractConceptMentions } = await import("../src/controller.js");
+    const concepts = extractConceptMentions("Explain how `useChartData` calls the API and caches it.");
+    expect(concepts[0]).toBe("useChartData");
+    expect(concepts).not.toContain("Explain");
+  });
+
+  it("returns nothing for a request that names no symbols", async () => {
+    const { extractConceptMentions } = await import("../src/controller.js");
+    expect(extractConceptMentions("explain the cache and the timeout with exact lines")).toEqual([]);
+  });
+});

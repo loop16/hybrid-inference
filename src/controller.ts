@@ -190,6 +190,39 @@ export function extractRouteMentions(request: string): string[] {
   return [...new Set([...matches].map((match) => match[1]!.replace(/[.,;:!?)]+$/, "")))].slice(0, 4);
 }
 
+const CONCEPT_STOP_WORDS = new Set([
+  "trace", "explain", "identify", "analyze", "start", "follow", "include", "cite", "exact", "files", "lines",
+  "api", "apis", "the", "this", "that", "how", "what", "which", "where", "when", "and", "for", "with", "from",
+  "into", "then", "must", "should", "every", "each", "distinguish", "recommend", "perform", "detail", "explainer",
+]);
+
+/**
+ * Named symbols and product concepts in a request — `NextAuth`, `getToken`,
+ * `useChartData`. Requests that name concepts instead of URL routes are the
+ * ones where a worker's own search phrasing decides whether it ever finds the
+ * subject file, so these are resolved deterministically before it searches.
+ */
+export function extractConceptMentions(request: string): string[] {
+  const candidates = [
+    // Backtick-quoted identifiers are explicit author intent.
+    ...[...request.matchAll(/`([A-Za-z_][\w.]{2,})`/g)].map((match) => match[1]!),
+    // CamelCase or PascalCase identifiers carry a capital after position zero.
+    ...[...request.matchAll(/\b([A-Za-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+)\b/g)].map((match) => match[1]!),
+    // Fully capitalized acronyms such as JWT or OAuth tokens.
+    ...[...request.matchAll(/\b([A-Z]{3,})\b/g)].map((match) => match[1]!),
+  ];
+  const seen = new Set<string>();
+  const concepts: string[] = [];
+  for (const candidate of candidates) {
+    const normalized = candidate.replace(/[.,;:!?]+$/, "");
+    const key = normalized.toLowerCase();
+    if (normalized.length < 3 || CONCEPT_STOP_WORDS.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    concepts.push(normalized);
+  }
+  return concepts.slice(0, 5);
+}
+
 export function buildEvidencePlan(request: string): EvidencePlan {
   const lower = request.toLowerCase();
   const taskKind = classifyTask(request);

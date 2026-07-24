@@ -18,7 +18,7 @@ import { createRepositoryTools, executeRepositoryOperation, type RepositoryOpera
 import { SidecarService, type SidecarDecision } from "./sidecar.js";
 import { lastAssistantOutcome } from "./messages.js";
 import { warmOllamaModel } from "./ollama.js";
-import { buildCoverageRepairQuery, buildEvidencePlan, extractRouteMentions, recommendRoute, type EvidencePlan } from "./controller.js";
+import { buildCoverageRepairQuery, buildEvidencePlan, extractConceptMentions, extractRouteMentions, recommendRoute, type EvidencePlan } from "./controller.js";
 import { assessAnswerCoverage, assessCoverage, evidenceClaimsFromText, evidencePointersFor, formatCoverageChecklist, formatEvidenceLedger, mergeEvidenceClaims, verifyAnswerCitations, type EvidenceClaim } from "./evidence.js";
 import { ANSWER_QUALITY_CORE } from "./prompts.js";
 
@@ -200,6 +200,36 @@ export async function createHybridHarness(config: HarnessConfig, options: Hybrid
         } catch {
           // Seeding is best-effort; the worker's own search still runs.
         }
+      }
+
+      // Requests that name concepts rather than routes get the same treatment:
+      // resolve each named symbol to its definition site before any model
+      // searches, so a worker never starts blind on the subject of the request.
+      const concepts = extractConceptMentions(userRequest);
+      const definitions: string[] = [];
+      for (const concept of concepts) {
+        if (definitions.length >= 6) break;
+        try {
+          const found = await executeRepositoryOperation(
+            { cwd: config.cwd, maxOutputBytes: 2_048 },
+            { name: "search_symbols", arguments: { symbol: concept } },
+            signal,
+          );
+          const sites = found.text.split(/\r?\n/)
+            .map((line) => line.match(/^(.+?):(\d+):/))
+            .filter((match): match is RegExpMatchArray => match !== null)
+            .map((match) => `${match[1]}:${match[2]}`)
+            .slice(0, 2);
+          if (sites.length > 0) {
+            telemetry.seededEntryPoints += sites.length;
+            definitions.push(`${concept} -> ${sites.join(", ")}`);
+          }
+        } catch {
+          // Seeding is best-effort; the worker's own search still runs.
+        }
+      }
+      if (definitions.length > 0) {
+        seeds.push(`Definition sites for concepts named in the request (start here): ${definitions.join("; ")}`);
       }
       return seeds;
     })();
