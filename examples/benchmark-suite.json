@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "name": "Hybrid Inference self-check",
+  "cases": [
+    {
+      "id": "portable-routing",
+      "title": "Trace how the Codex TUI exposes Hybrid repository operations",
+      "difficulty": "trace",
+      "prompt": "Trace how the Codex TUI exposes Hybrid repository operations. Explain how the bridge registers dynamic tools and hands requests to the portable service. Cite the relevant files and line numbers.",
+      "validation": {
+        "evidence": [
+          { "label": "Codex bridge", "paths": ["src/hosts/codex-bridge.ts"] },
+          { "label": "Portable controller", "paths": ["src/portable-service.ts"] }
+        ],
+        "concepts": [
+          { "label": "Tool registration", "anyOf": ["dynamic tools", "dynamicTools"] }
+        ],
+        "minDistinctCitations": 2,
+        "passScore": 0.8
+      }
+    }
+  ]
+}

@@ -19,7 +19,6 @@ fi
 
 if [ -z "$node_path" ]; then
   for candidate in \
-    /Users/orlandocantoni/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node \
     /opt/homebrew/bin/node \
     /usr/local/bin/node
   do
@@ -31,7 +30,7 @@ if [ -z "$node_path" ]; then
 fi
 
 if [ -z "$node_path" ]; then
-  echo "Hybrid could not find a working Node.js runtime (version 20 or newer)." >&2
+  echo "Hybrid could not find a working Node.js runtime." >&2
   echo "Install or repair Node.js, then rerun this command." >&2
   exit 1
 fi

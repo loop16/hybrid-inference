@@ -1,21 +1,44 @@
 # Hybrid Inference Harness
 
-A hybrid inference harness that keeps planning and judgment in a frontier TUI while a local evidence controller handles bounded computer access. The original reference host is Pi; initial native adapters now support Codex and OpenCode without using MCP as the controller architecture. High-confidence routes use zero-token rules; ambiguous routes are judged by an Ollama sidecar observing exposed reasoning summaries and proposed semantic operations.
+Hybrid Inference is a TypeScript CLI for answering questions about a codebase with a frontier model and a local Ollama model. The frontier model plans the work and writes the answer. Hybrid can delegate repository exploration to local workers, verify their file and line references, and return a compact evidence packet for the final answer.
 
-There are no hardcoded model choices. The first-run setup reads Pi's current `openai-codex` catalog, discovers models already installed in Ollama, and asks you to choose both. It writes only non-secret project settings to `.hybrid/config.json`.
+Use it to trace a feature across files, locate the source of a behavior, or compare direct and hybrid codebase research. Repository tools are read-only. This is a prototype with a Pi reference workflow and experimental adapters for the Codex and OpenCode TUIs.
 
-## One command owns the runtime
+- **Routing.** Rules handle clear-cut requests without a model call. For ambiguous requests, an Ollama sidecar evaluates the exposed reasoning summary and proposed repository operation.
+- **Evidence.** Local workers use bounded searches and reads. The controller checks citations against the repository and can fill gaps before returning evidence to the frontier model.
+- **Measurement.** A/B benchmarks report frontier and local tokens, elapsed time, and answer quality so you can measure the tradeoff on your own tasks.
 
-The repository includes a standalone launcher that does not require `pnpm` in the target project's terminal. Run it while standing in the repository you want Hybrid to inspect:
+## Quick start
+
+Use Node.js **22.22.2 or later in the Node 22 series** (or **24.15.0 or later in the Node 24 series**), pnpm **10.14.0**, Git, and an Ollama installation with at least one local model. The Pi workflow uses ChatGPT OAuth. The portable workflows require an installed, authenticated Codex or OpenCode CLI.
+
+Clone and build the harness:
 
 ```bash
-"/Users/orlandocantoni/Documents/Hybrid Inference/hybrid" setup
-"/Users/orlandocantoni/Documents/Hybrid Inference/hybrid" chat
+git clone https://github.com/loop16/hybrid-inference.git
+cd hybrid-inference
+pnpm install --frozen-lockfile
+pnpm build
+./hybrid --help
+
+# Save the launcher's absolute path before switching repositories.
+export HYBRID="$(pwd)/hybrid"
 ```
 
-The launcher preserves the current directory, finds a working Node runtime, and runs the prebuilt harness from this repository. `pnpm` is needed only for harness development or rebuilding from source.
+From the root of the repository you want to inspect:
 
-Setup does all of the following through one interface:
+```bash
+"$HYBRID" setup
+"$HYBRID" chat "Trace where configuration is loaded and cite the relevant files and lines."
+```
+
+Run `"$HYBRID" chat` without a prompt for an interactive session, or `"$HYBRID" status` to inspect the active settings. Setup reads Pi's model catalog and the models installed in Ollama, prompts you to choose both, and saves non-secret settings in the target repository's `.hybrid/config.json`. The launcher uses the built harness while preserving the target repository as its working directory.
+
+If Ollama is installed but has no local model yet, run `"$HYBRID" pull qwen3:4b-instruct-2507-q4_K_M` before setup.
+
+<details>
+<summary>What the setup wizard configures</summary>
+
 
 - finds Ollama in `PATH`, Homebrew, or the macOS application bundle;
 - starts `ollama serve` if it is not already running;
@@ -25,39 +48,21 @@ Setup does all of the following through one interface:
 - runs ChatGPT OAuth when credentials are not already configured;
 - stops Ollama on exit only when the harness started it.
 
-If `pnpm` is installed, these shorter development commands are equivalent:
-
-```bash
-pnpm hybrid chat
-```
-
-Or run one request:
-
-```bash
-pnpm hybrid chat "Find where authentication state is updated and explain the flow"
-```
-
-`pnpm start` is an alias for `pnpm hybrid chat`. The built package also exposes a `hybrid` executable.
-
-Check everything without starting Ollama:
-
-```bash
-pnpm hybrid status
-```
+</details>
 
 ## Codex and OpenCode TUIs
 
 Portable hosts keep Pi only as the isolated local Ollama runtime. The frontier conversation, model selection, rendering, and authentication remain owned by the selected TUI. Configure only the local controller policy when a project has not already been set up:
 
 ```bash
-"/Users/orlandocantoni/Documents/Hybrid Inference/hybrid" setup --portable
+"$HYBRID" setup --portable
 ```
 
 Then launch either installed TUI:
 
 ```bash
-"/Users/orlandocantoni/Documents/Hybrid Inference/hybrid" codex
-"/Users/orlandocantoni/Documents/Hybrid Inference/hybrid" opencode
+"$HYBRID" codex
+"$HYBRID" opencode
 ```
 
 Neither command overwrites the host installation:
@@ -81,7 +86,7 @@ For now, start a new Codex thread through the proxied TUI. App-server registers 
 Run the same repository question through two fresh sessions:
 
 ```bash
-"/Users/orlandocantoni/Documents/Hybrid Inference/hybrid" benchmark --runs 3 \
+"$HYBRID" benchmark --runs 3 \
   "Find the authentication flow and cite the relevant files and lines"
 ```
 
@@ -91,34 +96,35 @@ The terminal summary reports direct frontier tokens, hybrid frontier tokens, loc
 
 ### Scored benchmark suites
 
-For cross-file tasks, put a version-1 manifest at `.hybrid/benchmark-suite.json` in the target repository and run:
+This repository ships a [sample suite](examples/benchmark-suite.json) that asks the models to trace the Codex integration. Run it from the harness checkout after configuring the Pi workflow there:
 
 ```bash
-"/Users/orlandocantoni/Documents/Hybrid Inference/hybrid" suite
-"/Users/orlandocantoni/Documents/Hybrid Inference/hybrid" suite --case paid-access-chain
-"/Users/orlandocantoni/Documents/Hybrid Inference/hybrid" suite --runs 3
+./hybrid setup
+./hybrid suite --file examples/benchmark-suite.json
 ```
+
+To benchmark another project, adapt the manifest to its source paths and save it as `.hybrid/benchmark-suite.json` in that project's root. From that root, run `"$HYBRID" suite`. Use `--case ID` to select a case or `--runs 3` to repeat each case.
 
 Each case declares its difficulty, prompt, operation/output budgets, alternative acceptable evidence paths, required concepts, forbidden claims, citation minimum, and passing score. The runner independently scores direct and hybrid answers, verifies cited files and line numbers against the repository, reports missing evidence, and stores the complete result under `.hybrid/benchmarks/suites/`. Use `--file PATH` to select a different manifest.
 
 Reports separate all attempts, operational pairs, and quality-qualified pairs where both answers pass. Headline savings use the quality-qualified cohort. To isolate controller features:
 
 ```bash
-hybrid suite --case paid-access-chain --ablation no-followup
-hybrid suite --case paid-access-chain --ablation single-worker
-hybrid suite --case paid-access-chain --ablation cold-start
+"$HYBRID" suite --case paid-access-chain --ablation no-followup
+"$HYBRID" suite --case paid-access-chain --ablation single-worker
+"$HYBRID" suite --case paid-access-chain --ablation cold-start
 ```
 
 Add `--judge` to also grade every answer with the configured local model. The judge receives bounded repository excerpts for fact checking and returns a 0-100% score, pass/fail verdict, and missing evidence groups. It never affects deterministic pass/fail.
 
 After a takeover, the verifier first performs at most one zero-model-token search when a concrete evidence obligation is still missing. One frontier follow-up per turn (`worker.maxFollowUpDelegations`, default 1) can then fill a remaining specific gap. The harness replays that exact guarded semantic operation instead of asking another model to reinterpret it. After that budget, guarded operations run directly under the frontier operation cap.
 
-The QPP development suite currently exercises five harder task shapes: a paid-access trace, Stripe lifecycle analysis, Python-to-Next-to-React OHLCV flow, movers cache/fallback diagnosis, and an access-control security audit. These are architecture and diagnosis tasks rather than single-file lookups.
+Development benchmarks exercised five cross-file task shapes: a paid-access trace, Stripe lifecycle analysis, Python-to-Next-to-React OHLCV flow, movers cache/fallback diagnosis, and an access-control security audit. These are architecture and diagnosis tasks rather than single-file lookups.
 
 For a speed-first worker, the setup wizard suggests one delegation, local reasoning `off`, an 8K context, a 768-token output cap, two semantic repository operations, and bounded evidence. Download another model without manually managing Ollama:
 
 ```bash
-"/Users/orlandocantoni/Documents/Hybrid Inference/hybrid" pull qwen3:4b-instruct-2507-q4_K_M --select
+"$HYBRID" pull qwen3:4b-instruct-2507-q4_K_M --select
 ```
 
 The current tested default is [`qwen3:4b-instruct-2507-q4_K_M`](https://ollama.com/library/qwen3%3A4b-instruct-2507-q4_K_M). LFM2.5 generated tokens faster on the test Mac, but repeatedly malformed tool arguments and was slower end-to-end for this harness.
@@ -169,7 +175,7 @@ Use `/context` during chat or `hybrid status` to inspect the active policy. Full
 
 ## Token-cost expectation
 
-Results depend on task shape and answer quality. In the latest valid QPP paid-access integration run, both modes scored 92%. Hybrid used 10,366 frontier tokens versus 19,411 direct, plus 15,399 local tokens, and took 83.5s versus 52.8s. Its high-confidence route used zero local tokens, and its exact follow-up completed in 9ms without another model call. This prioritizes evidence quality; ablations are provided to measure the latency/token tradeoff. ChatGPT OAuth uses subscription access rather than API-key billing, so reports measure model traffic rather than inventing a dollar cost.
+Results depend on task shape and answer quality. In one development run tracing paid access, both modes scored 92%. Hybrid used 10,366 frontier tokens versus 19,411 direct, plus 15,399 local tokens, and took 83.5s versus 52.8s. Its high-confidence route used zero local tokens, and its exact follow-up completed in 9ms without another model call. This prioritizes evidence quality; ablations are provided to measure the latency/token tradeoff. ChatGPT OAuth uses subscription access rather than API-key billing, so reports measure model traffic rather than inventing a dollar cost.
 
 ## Security boundary
 
@@ -181,10 +187,14 @@ It is still a prototype, not a complete sandbox. The local worker process runs a
 
 ## Development
 
+Run these commands from the harness checkout:
+
 ```bash
 pnpm check
 pnpm test
 pnpm build
 ```
 
-The current implementation has 69 automated tests covering configuration, routing, the portable operation contract, Codex protocol bridging, evidence verification, balanced evidence handoff, redaction, repository-boundary exclusions, semantic operations, sidecar/judge parsing, scoring, empty-provider responses, and timeout behavior.
+The automated tests cover configuration, routing, the portable operation contract, Codex protocol bridging, evidence verification, balanced evidence handoff, redaction, repository-boundary exclusions, semantic operations, sidecar/judge parsing, scoring, empty-provider responses, and timeout behavior.
+
+Start with [the CLI](src/cli.ts) for command entry points, [the portable service](src/portable-service.ts) for host-neutral orchestration, [the repository contract](src/repository-contract.ts) for the supported operations, and [the suite runner](src/suite.ts) for benchmark scoring.
